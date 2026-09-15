@@ -140,8 +140,42 @@
     background: var(--kgm-green-600);
     color: white;
 }
-.variant-btn.sold-out { opacity: 0.5; cursor: not-allowed; }
+.variant-btn.sold-out { opacity: 0.5; cursor: not-allowed; text-decoration: line-through; }
 .variant-btn.error-highlight { border-color: #ef4444; }
+
+/* Color swatches */
+.color-swatch {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 12px 5px 5px;
+    border-radius: 999px;
+    border: 2px solid #e8ecef;
+    background: white;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    transition: all 0.2s;
+    font-family: inherit;
+}
+.color-swatch:hover, .color-swatch.active {
+    border-color: var(--kgm-green-500);
+}
+.color-swatch.active {
+    background: var(--kgm-green-50, #f0f7f0);
+    color: var(--kgm-green-700);
+}
+.color-swatch img,
+.color-swatch .color-dot {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 1px solid rgba(0,0,0,0.08);
+    flex-shrink: 0;
+}
+.color-swatch.sold-out { opacity: 0.45; cursor: not-allowed; }
+.color-swatch.sold-out .color-name { text-decoration: line-through; }
 
 @keyframes shake {
     0%, 100% { transform: translateX(0); }

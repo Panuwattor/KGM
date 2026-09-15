@@ -147,7 +147,8 @@ class CheckoutController extends Controller
                     'embroidery'      => $item->embroidery,
                     'embroidery_text' => $item->embroidery_text,
                     'embroidery_price'=> $item->embroidery ? $item->embroidery_price : 0,
-                    'product_image'   => $item->product->main_image,
+                    // ใช้รูปของสีที่เลือก (ถ้ามี) เพื่อให้ออเดอร์แสดงรูปตรงกับสีที่ลูกค้าสั่ง
+                    'product_image'   => $item->variant?->color?->image_path ?: $item->product->main_image,
                     'quantity'        => $item->quantity,
                     'unit_price'      => $item->product->current_price + ($item->variant?->price_adjustment ?? 0),
                     'subtotal'        => $item->subtotal,

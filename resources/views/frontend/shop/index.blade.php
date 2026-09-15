@@ -158,6 +158,17 @@
                             @endforeach
                         </select>
                     </div>
+                    @if(($availableColors ?? collect())->isNotEmpty())
+                    <div class="filter-group">
+                        <label>สี</label>
+                        <select name="color" class="form-control" style="min-width:120px;">
+                            <option value="">ทุกสี</option>
+                            @foreach($availableColors as $c)
+                            <option value="{{ $c->name }}" {{ request('color')==$c->name?'selected':'' }}>{{ $c->name }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    @endif
                     <div class="filter-group">
                         <label>เรียงลำดับ</label>
                         <select name="sort" class="form-control" style="min-width:155px;">

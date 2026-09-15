@@ -15,11 +15,11 @@ class CartService
     {
         if ($this->customer()->check()) {
             return Cart::where('customer_id', $this->customer()->id())
-                ->with(['product.images', 'product.category', 'variant'])
+                ->with(['product.images', 'product.category', 'variant.color'])
                 ->get();
         }
         return Cart::where('session_id', session()->getId())
-            ->with(['product.images', 'product.category', 'variant'])
+            ->with(['product.images', 'product.category', 'variant.color'])
             ->get();
     }
 

@@ -72,8 +72,16 @@
         $firstImage = $allImages[0] ?? '';
     @endphp
 
-    @php $flashPrice = isset($flashSaleItem) && $flashSaleItem ? (float)$flashSaleItem->sale_price : null; @endphp
-    <div class="product-layout" x-data="productPage({{ $product->id }}, {{ json_encode($product->variants) }}, {{ $flashPrice ?? $product->current_price }}, '{{ $firstImage }}', {{ json_encode($allImages) }}, {{ $flashPrice !== null ? $flashPrice : 'null' }}, {{ $embroideryPrice }}, {{ (int) $product->stock_quantity }})">
+    @php
+        $flashPrice = isset($flashSaleItem) && $flashSaleItem ? (float)$flashSaleItem->sale_price : null;
+        $colorsJson = $product->colors->map(fn($c) => [
+            'id'    => $c->id,
+            'name'  => $c->name,
+            'hex'   => $c->hex,
+            'image' => $c->image_path ? media_url($c->image_path) : null,
+        ])->values();
+    @endphp
+    <div class="product-layout" x-data="productPage({{ $product->id }}, {{ json_encode($product->variants) }}, {{ $flashPrice ?? $product->current_price }}, '{{ $firstImage }}', {{ json_encode($allImages) }}, {{ $flashPrice !== null ? $flashPrice : 'null' }}, {{ $embroideryPrice }}, {{ (int) $product->stock_quantity }}, {{ json_encode($colorsJson) }})">
 
         {{-- Gallery --}}
         <div class="product-gallery">
@@ -144,27 +152,49 @@
             <p class="product-desc">{{ $product->short_description }}</p>
             @endif
 
-            {{-- Variants --}}
-            @if($product->variants->isNotEmpty())
-            @php $sizes = $product->variants->pluck('size')->filter()->unique(); @endphp
-            @if($sizes->isNotEmpty())
+            {{-- สี --}}
+            @if($product->colors->isNotEmpty())
+            <div class="variant-section">
+                <div class="variant-label">สี: <span class="variant-label-value" x-text="selectedColorName || 'เลือกสี'"></span> <span style="color:#ef4444">*</span></div>
+                <div class="variant-options" :class="{ 'shake': showColorError }" style="gap:10px;">
+                    <template x-for="c in colors" :key="c.id">
+                        <button type="button" class="color-swatch"
+                            :class="{ 'active': selectedColorId === c.id, 'sold-out': colorStock(c.id) <= 0 }"
+                            :disabled="colorStock(c.id) <= 0"
+                            :title="c.name"
+                            @click="selectColor(c.id)">
+                            <template x-if="c.image">
+                                <img :src="c.image" :alt="c.name">
+                            </template>
+                            <template x-if="!c.image">
+                                <span class="color-dot" :style="`background:${c.hex || '#ccc'}`"></span>
+                            </template>
+                            <span class="color-name" x-text="c.name"></span>
+                        </button>
+                    </template>
+                </div>
+                <p x-show="showColorError" x-cloak style="color:#ef4444;font-size:13px;margin-top:6px;"><i class="bi bi-exclamation-circle"></i> กรุณาเลือกสีก่อน</p>
+            </div>
+            @endif
+
+            {{-- ไซซ์ --}}
+            @if($product->variants->pluck('size')->filter()->isNotEmpty())
             <div class="variant-section">
                 <div class="variant-label">ไซซ์: <span class="variant-label-value" x-text="selectedSize || 'เลือกไซซ์'"></span> <span style="color:#ef4444">*</span></div>
                 <div class="variant-options" :class="{ 'shake': showSizeError }">
-                    @foreach($sizes as $size)
-                    @php $sizeVariant = $product->variants->firstWhere('size', $size); @endphp
-                    <button class="variant-btn"
-                        :class="{ 'active': selectedSize === '{{ $size }}', 'error-highlight': showSizeError && !selectedSize, 'sold-out': {{ (int) ($sizeVariant->stock_quantity ?? 0) }} <= 0 }"
-                        :disabled="{{ (int) ($sizeVariant->stock_quantity ?? 0) <= 0 ? 'true' : 'false' }}"
-                        @click="selectVariant('{{ $size }}'); showSizeError = false">{{ $size }}</button>
-                    @endforeach
+                    <template x-for="size in availableSizes" :key="size">
+                        <button type="button" class="variant-btn"
+                            :class="{ 'active': selectedSize === size, 'sold-out': sizeStock(size) <= 0 }"
+                            :disabled="sizeStock(size) <= 0"
+                            @click="selectSize(size); showSizeError = false" x-text="size"></button>
+                    </template>
                 </div>
+                <p x-show="colors.length && !selectedColorId" x-cloak style="font-size:13px;margin-top:6px;color:#888;"><i class="bi bi-info-circle"></i> เลือกสีก่อนเพื่อดูไซซ์ที่มี</p>
                 <p x-show="showSizeError" x-cloak style="color:#ef4444;font-size:13px;margin-top:6px;"><i class="bi bi-exclamation-circle"></i> กรุณาเลือกไซซ์ก่อน</p>
-                <p x-show="selectedSize" x-cloak style="font-size:13px;margin-top:8px;color:#555;">
-                    คงเหลือไซซ์ <strong x-text="selectedSize"></strong>: <strong x-text="maxStock" style="color:var(--kgm-green-700);"></strong> ชิ้น
+                <p x-show="selectedVariantId" x-cloak style="font-size:13px;margin-top:8px;color:#555;">
+                    คงเหลือ: <strong x-text="maxStock" style="color:var(--kgm-green-700);"></strong> ชิ้น
                 </p>
             </div>
-            @endif
             @endif
 
             {{-- Embroidery (ปักชื่อ) — แสดงเฉพาะประเภทสินค้าที่รองรับงานปัก --}}
@@ -338,23 +368,50 @@
 
 @push('scripts')
 <script>
-function productPage(productId, variants, basePrice, initialImage, allImages, flashSalePrice = null, embroideryPrice = 0, productStock = 0) {
+function productPage(productId, variants, basePrice, initialImage, allImages, flashSalePrice = null, embroideryPrice = 0, productStock = 0, colors = []) {
     return {
         productId,
         variants,
+        colors,
         basePrice,
         flashSalePrice,
         currentPrice: basePrice,
         productStock,
         selectedVariantId: null,
+        selectedColorId: null,
         selectedSize: null,
+        showColorError: false,
         showSizeError: false,
         hasSizes: variants.some(v => v.size),
+        hasColors: colors.length > 0,
+        get selectedColorName() {
+            const c = this.colors.find(c => c.id === this.selectedColorId);
+            return c ? c.name : null;
+        },
+        // ไซซ์ที่มี: ถ้ามีสีให้กรองเฉพาะไซซ์ของสีที่เลือก มิฉะนั้นแสดงทุกไซซ์
+        get availableSizes() {
+            const src = this.hasColors
+                ? (this.selectedColorId ? this.variants.filter(v => v.color_id === this.selectedColorId) : [])
+                : this.variants;
+            return [...new Set(src.map(v => v.size).filter(Boolean))];
+        },
+        // สต๊อกรวมของสีหนึ่ง (รวมทุกไซซ์) — ใช้บอกว่าสีนั้นหมดไหม
+        colorStock(colorId) {
+            return this.variants.filter(v => v.color_id === colorId)
+                .reduce((s, v) => s + (parseInt(v.stock_quantity) || 0), 0);
+        },
+        // สต๊อกของไซซ์หนึ่งภายใต้สีที่เลือกอยู่
+        sizeStock(size) {
+            const v = this.variants.find(v =>
+                v.size === size && (!this.hasColors || v.color_id === this.selectedColorId));
+            return v ? parseInt(v.stock_quantity) || 0 : 0;
+        },
         get maxStock() {
-            if (this.hasSizes && this.selectedVariantId) {
+            if ((this.hasSizes || this.hasColors) && this.selectedVariantId) {
                 const v = this.variants.find(v => v.id === this.selectedVariantId);
                 return v ? parseInt(v.stock_quantity) || 0 : 0;
             }
+            if (this.hasSizes || this.hasColors) return 0;
             return this.productStock;
         },
         clampQty() {
@@ -386,19 +443,47 @@ function productPage(productId, variants, basePrice, initialImage, allImages, fl
             this.lightboxIndex = (this.lightboxIndex + 1) % this.allImages.length;
             this.lightboxImage = this.allImages[this.lightboxIndex];
         },
-        selectVariant(size) {
+        selectColor(colorId) {
+            if (this.colorStock(colorId) <= 0) return;
+            this.selectedColorId = colorId;
+            this.showColorError = false;
+            const c = this.colors.find(c => c.id === colorId);
+            if (c && c.image) {
+                this.currentImage = c.image;                       // สลับรูปหลักเป็นรูปของสีนี้
+                if (!this.allImages.includes(c.image)) this.allImages.unshift(c.image);
+            }
+            // ถ้าไซซ์ที่เลือกไว้ไม่มีในสีใหม่ → ล้างไซซ์
+            if (this.selectedSize && !this.availableSizes.includes(this.selectedSize)) {
+                this.selectedSize = null;
+            }
+            this.resolveVariant();
+        },
+        selectSize(size) {
+            if (this.sizeStock(size) <= 0) return;
             this.selectedSize = size;
-            const v = variants.find(v => v.size === size);
-            if (v) {
+            this.resolveVariant();
+        },
+        // หา variant จากคู่ (สี, ไซซ์) ที่เลือก แล้วอัปเดตราคา/สต๊อก
+        resolveVariant() {
+            const v = this.variants.find(v =>
+                (!this.hasSizes || v.size === this.selectedSize) &&
+                (!this.hasColors || v.color_id === this.selectedColorId));
+            if (v && (!this.hasSizes || this.selectedSize) && (!this.hasColors || this.selectedColorId)) {
                 this.selectedVariantId = v.id;
                 const adj = parseFloat(v.price_adjustment || 0);
                 this.currentPrice = (this.flashSalePrice !== null ? this.flashSalePrice : basePrice) + adj;
             } else {
                 this.selectedVariantId = null;
+                this.currentPrice = this.flashSalePrice !== null ? this.flashSalePrice : basePrice;
             }
             this.clampQty();
         },
         addToCartFn(redirect = false) {
+            if (this.hasColors && !this.selectedColorId) {
+                this.showColorError = true;
+                document.querySelector('.variant-section')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                return;
+            }
             if (this.hasSizes && !this.selectedSize) {
                 this.showSizeError = true;
                 document.querySelector('.variant-section')?.scrollIntoView({ behavior: 'smooth', block: 'center' });

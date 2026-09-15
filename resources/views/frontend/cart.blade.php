@@ -92,7 +92,8 @@
                 @foreach($cartItems as $item)
                 <div class="cart-item-row" id="cart-item-{{ $item->id }}">
                     <a href="{{ route('shop.show', $item->product->slug) }}" style="flex-shrink:0;">
-                        <img src="{{ $item->product->main_image ? media_url($item->product->main_image) : asset('images/no-product.png') }}"
+                        @php $cartImg = $item->variant?->color?->image_path ?: $item->product->main_image; @endphp
+                        <img src="{{ $cartImg ? media_url($cartImg) : asset('images/no-product.png') }}"
                             class="cart-item-img" alt="{{ $item->product->name }}">
                     </a>
                     <div class="cart-item-info">

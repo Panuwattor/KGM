@@ -8,6 +8,7 @@ use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductType;
 use App\Models\ProductImage;
+use App\Models\ProductColor;
 use App\Models\ProductVariant;
 use App\Helpers\ThaiSlug;
 use Illuminate\Http\Request;
@@ -19,7 +20,7 @@ class ProductController extends Controller
 {
     public function index(Request $request)
     {
-        $query = Product::with('category', 'productType')->withTrashed();
+        $query = Product::with('category', 'productType', 'variants.color')->withTrashed();
         if ($request->filled('search')) {
             $query->where('name', 'like', '%' . $request->search . '%');
         }
@@ -69,7 +70,8 @@ class ProductController extends Controller
 
         $product = Product::create($data);
 
-        $this->saveVariants($product, $request);
+        $colorMap = $this->saveColors($product, $request);
+        $this->saveVariants($product, $request, $colorMap);
         AdminLog::record('created', "สร้างสินค้า: {$product->name}", $product);
         $this->clearProductCache();
 
@@ -83,7 +85,7 @@ class ProductController extends Controller
 
     public function edit(Product $product)
     {
-        $product->load('images', 'variants');
+        $product->load('images', 'colors', 'variants');
         $categories = Category::active()->get();
         $productTypes = ProductType::active()->orderBy('sort_order')->get();
         return view('admin.products.form', compact('product', 'categories', 'productTypes'));
@@ -101,7 +103,8 @@ class ProductController extends Controller
 
         $old = $product->toArray();
         $product->update($data);
-        $this->saveVariants($product, $request);
+        $colorMap = $this->saveColors($product, $request);
+        $this->saveVariants($product, $request, $colorMap);
         AdminLog::record('updated', "อัปเดตสินค้า: {$product->name}", $product, $old, $data);
         $this->clearProductCache();
         return redirect()->route('admin.products.edit', $product)->with('success', 'อัปเดตสินค้าเรียบร้อยแล้ว');
@@ -206,15 +209,22 @@ class ProductController extends Controller
             'sort_order'         => 'integer',
             'meta_title'         => 'nullable|string|max:255',
             'meta_description'   => 'nullable|string|max:500',
+            // สี (Colors): ถ้ามีแถว ต้องตั้งชื่อสีทุกแถว
+            'colors'             => 'nullable|array',
+            'colors.*.name'      => 'required|string|max:100',
+            'colors.*.hex'       => 'nullable|string|max:7',
+            'colors.*.image'     => 'nullable|image|max:5120',
             // ตัวเลือกสินค้า (Variants): ถ้ามีแถว ต้องกรอกไซส์ทุกแถวเสมอ
             'variants'           => 'nullable|array',
             'variants.*.size'    => 'required|string|max:100',
+            'variants.*.color_key' => 'nullable|string',
         ], [
+            'colors.*.name.required'   => 'กรุณาตั้งชื่อสีให้ครบทุกแถวก่อนบันทึก',
             'variants.*.size.required' => 'กรุณากรอกไซส์ของตัวเลือกสินค้าให้ครบทุกแถวก่อนบันทึก',
         ]);
 
-        // variants จัดการแยกใน saveVariants() ไม่ต้องส่งเข้า Product::create/update
-        unset($validated['variants']);
+        // colors/variants จัดการแยก ไม่ต้องส่งเข้า Product::create/update
+        unset($validated['colors'], $validated['variants']);
 
         return $validated;
     }
@@ -226,7 +236,67 @@ class ProductController extends Controller
         Cache::forget('home.new_products');
     }
 
-    private function saveVariants(Product $product, Request $request): void
+    /**
+     * บันทึกสีของสินค้า และคืน map [color_key (จากฟอร์ม) => color_id จริง]
+     * เพื่อให้ variants อ้างอิงสีที่ถูกต้องได้ (รองรับสีที่เพิ่งเพิ่มในฟอร์มเดียวกัน)
+     *
+     * color_key: ถ้าเป็นสีเดิมจะเป็น id เดิม, ถ้าเป็นสีใหม่จะเป็น key ชั่วคราวเช่น "new-0"
+     */
+    private function saveColors(Product $product, Request $request): array
+    {
+        $rows = $request->input('colors', []);
+        $files = $request->file('colors', []);
+
+        // สีที่เดิมมีอยู่ แต่ไม่ถูกส่งกลับมา = ถูกลบ → ลบทิ้ง (พร้อมไฟล์รูป)
+        $keptIds = collect($rows)
+            ->pluck('id')
+            ->filter()
+            ->map(fn($id) => (int) $id)
+            ->all();
+        foreach ($product->colors()->whereNotIn('id', $keptIds ?: [0])->get() as $stale) {
+            if ($stale->image_path) {
+                Storage::disk(config('filesystems.media'))->delete($stale->image_path);
+            }
+            $stale->delete();
+        }
+
+        $map = [];
+        foreach ($rows as $key => $row) {
+            if (empty($row['name'])) continue;
+
+            $existing = !empty($row['id'])
+                ? $product->colors()->find($row['id'])
+                : null;
+
+            $attrs = [
+                'product_id' => $product->id,
+                'name'       => $row['name'],
+                'hex'        => $row['hex'] ?? null,
+                'sort_order' => (int) ($row['sort_order'] ?? array_search($key, array_keys($rows))),
+            ];
+
+            // อัปโหลดรูปใหม่ (ถ้ามี) → ลบรูปเดิมทิ้งก่อน
+            $file = $files[$key]['image'] ?? null;
+            if ($file) {
+                if ($existing && $existing->image_path) {
+                    Storage::disk(config('filesystems.media'))->delete($existing->image_path);
+                }
+                $attrs['image_path'] = $file->store('products', config('filesystems.media'));
+            }
+
+            $color = $existing
+                ? tap($existing)->update($attrs)
+                : ProductColor::create($attrs);
+
+            // ให้ variants อ้างอิงได้ทั้งด้วย id เดิม และ key ที่ส่งมาจากฟอร์ม
+            $map[(string) $key] = $color->id;
+            $map[(string) $color->id] = $color->id;
+        }
+
+        return $map;
+    }
+
+    private function saveVariants(Product $product, Request $request, array $colorMap = []): void
     {
         if (!$request->filled('variants')) {
             $product->variants()->delete();
@@ -238,8 +308,10 @@ class ProductController extends Controller
         $hasVariant = false;
         foreach ($request->variants as $variant) {
             if (empty($variant['size'])) continue;
+            $colorKey = $variant['color_key'] ?? null;
             ProductVariant::create([
                 'product_id'       => $product->id,
+                'color_id'         => $colorKey !== null && $colorKey !== '' ? ($colorMap[(string) $colorKey] ?? null) : null,
                 'size'             => $variant['size'] ?? null,
                 'sku'              => $variant['sku'] ?? null,
                 'price_adjustment'    => $variant['price_adjustment'] ?? 0,

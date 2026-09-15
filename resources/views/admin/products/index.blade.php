@@ -99,10 +99,33 @@
                 @endif
             </td>
             <td>
-                @if($product->isLowStock())
+                @php
+                    $anyVariantLow = $product->variants->contains(fn($v) => $v->isLowStock());
+                @endphp
+                @if($product->isLowStock() || $anyVariantLow)
                     <span style="color:#e74c3c;font-weight:700;">{{ $product->stock_quantity }} <i class="bi bi-exclamation-triangle-fill"></i></span>
                 @else
                     <span style="font-weight:600;">{{ $product->stock_quantity }}</span>
+                @endif
+                @php
+                    // สรุปสต๊อกรายสี: ชื่อสี => [สต๊อกรวม, ต่ำหรือไม่]
+                    $colorStock = [];
+                    foreach ($product->variants as $v) {
+                        if (!$v->color) continue;
+                        $name = $v->color->name;
+                        $colorStock[$name] ??= ['qty' => 0, 'low' => false];
+                        $colorStock[$name]['qty'] += (int) $v->stock_quantity;
+                        if ($v->isLowStock()) $colorStock[$name]['low'] = true;
+                    }
+                @endphp
+                @if(!empty($colorStock))
+                <div style="display:flex;flex-direction:column;gap:2px;margin-top:4px;">
+                    @foreach($colorStock as $cname => $info)
+                    <span style="font-size:11px;{{ $info['low'] ? 'color:#e74c3c;font-weight:700;' : 'color:#888;' }}">
+                        {{ $cname }}: {{ $info['qty'] }}{{ $info['low'] ? ' ⚠' : '' }}
+                    </span>
+                    @endforeach
+                </div>
                 @endif
             </td>
             <td>

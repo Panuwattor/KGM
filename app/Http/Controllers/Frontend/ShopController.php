@@ -8,6 +8,7 @@ use App\Models\Coupon;
 use App\Models\CustomerCoupon;
 use App\Models\FlashSaleItem;
 use App\Models\Product;
+use App\Models\ProductColor;
 use App\Models\ProductType;
 use App\Models\Review;
 use Illuminate\Http\Request;
@@ -27,8 +28,9 @@ class ShopController extends Controller
         $selectedType     = $request->filled('type')
             ? ProductType::where('slug', $request->type)->first()
             : null;
+        $availableColors  = $this->availableColors();
 
-        return view('frontend.shop.index', compact('products', 'categories', 'productTypes', 'selectedCategory', 'selectedType'));
+        return view('frontend.shop.index', compact('products', 'categories', 'productTypes', 'selectedCategory', 'selectedType', 'availableColors'));
     }
 
     public function promotions(Request $request)
@@ -44,8 +46,9 @@ class ShopController extends Controller
         $selectedType     = $request->filled('type')
             ? ProductType::where('slug', $request->type)->first()
             : null;
+        $availableColors  = $this->availableColors();
 
-        return view('frontend.shop.promotions', compact('products', 'categories', 'productTypes', 'selectedCategory', 'selectedType'));
+        return view('frontend.shop.promotions', compact('products', 'categories', 'productTypes', 'selectedCategory', 'selectedType', 'availableColors'));
     }
 
     public function category(Request $request, string $slug)
@@ -64,13 +67,26 @@ class ShopController extends Controller
 
         $products     = $query->paginate(16)->withQueryString();
         $selectedType = null;
+        $availableColors = $this->availableColors();
 
-        return view('frontend.shop.index', compact('products', 'categories', 'productTypes', 'selectedCategory', 'selectedType'));
+        return view('frontend.shop.index', compact('products', 'categories', 'productTypes', 'selectedCategory', 'selectedType', 'availableColors'));
+    }
+
+    /** ชื่อสีทั้งหมดที่มีในสินค้าที่เปิดขายอยู่ (ไม่ซ้ำ) สำหรับตัวกรองสีในหน้าร้าน */
+    private function availableColors(): \Illuminate\Support\Collection
+    {
+        return ProductColor::query()
+            ->whereHas('product', fn($q) => $q->where('is_active', true))
+            ->select('name', 'hex')
+            ->get()
+            ->unique('name')
+            ->sortBy('name')
+            ->values();
     }
 
     public function show(string $slug)
     {
-        $product = Product::where('slug', $slug)->active()->with(['images', 'variants', 'category', 'productType', 'reviews.customer'])->firstOrFail();
+        $product = Product::where('slug', $slug)->active()->with(['images', 'variants', 'colors', 'category', 'productType', 'reviews.customer'])->firstOrFail();
         $product->increment('view_count');
 
         $relatedProducts = Product::active()
@@ -153,6 +169,9 @@ class ShopController extends Controller
         }
         if ($request->filled('size')) {
             $query->whereHas('variants', fn($q) => $q->where('size', $request->size));
+        }
+        if ($request->filled('color')) {
+            $query->whereHas('colors', fn($q) => $q->where('name', $request->color));
         }
 
         // กรองสินค้าลดราคา
