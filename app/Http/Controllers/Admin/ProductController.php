@@ -63,7 +63,6 @@ class ProductController extends Controller
     public function store(Request $request)
     {
         $data = $this->validateProduct($request);
-        $data['free_embroidery'] = $request->boolean('free_embroidery');
         $data['slug'] = $request->filled('slug')
             ? $this->manualSlug($request->slug)          // แอดมินกรอกเอง → เก็บตามนั้น (รวมไทย)
             : $this->generateSlug($request->name);       // เว้นว่าง → สร้างจากชื่อ (แปลงเป็นอังกฤษ)
@@ -94,7 +93,6 @@ class ProductController extends Controller
     public function update(Request $request, Product $product)
     {
         $data = $this->validateProduct($request, $product->id);
-        $data['free_embroidery'] = $request->boolean('free_embroidery');
 
         // Only update slug if admin explicitly changed it (เก็บตามที่กรอก รวมไทย)
         if ($request->filled('slug') && $request->slug !== $product->slug) {
@@ -225,6 +223,12 @@ class ProductController extends Controller
 
         // colors/variants จัดการแยก ไม่ต้องส่งเข้า Product::create/update
         unset($validated['colors'], $validated['variants']);
+
+        // Checkbox ที่ไม่ถูกติ๊กจะไม่ถูกส่งมาใน request เลย → validate() จึงไม่คืน key นั้นกลับมา
+        // ทำให้ update() ไม่อัปเดต column (ปิด/ยกเลิกติ๊กไม่ได้) ต้องอ่านค่าเองทุกตัวเสมอ
+        foreach (['manage_stock', 'is_active', 'is_featured', 'is_new', 'is_bestseller', 'free_embroidery'] as $flag) {
+            $validated[$flag] = $request->boolean($flag);
+        }
 
         return $validated;
     }
